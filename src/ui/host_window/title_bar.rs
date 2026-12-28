@@ -1,16 +1,15 @@
 use ely_gpui_component::buttons::IconButton;
-use ely_gpui_component::menus::{Menu, MenuItem, OverflowMenu};
 use ely_gpui_component::motion;
-use ely_gpui_component::primitives::IconName;
+use ely_gpui_component::primitives::{Icon, IconName};
 use ely_gpui_component::shell::{drag_region, WindowControls};
-use ely_gpui_component::theme::{ActiveTheme, ControlSize, IconSize};
+use ely_gpui_component::theme::{ActiveTheme, ControlSize, IconSize, Radius, TextSize};
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, linear_color_stop, linear_gradient, px, AnyElement, App, Div, Entity,
-    ScrollHandle, ScrollWheelEvent, Styled, Window,
+    canvas, div, linear_color_stop, linear_gradient, px, AnyElement, App, Bounds, Div, Entity,
+    MouseButton, Role, ScrollHandle, ScrollWheelEvent, Styled, Window,
 };
 
-use super::overlays::{enter_animation, overlay_layer, MENU_W_TAB_MENU};
+use super::overlays::{anchor_probe, menu_height, menu_panel, PopupKind, PopupSpec, MENU_W};
 use super::panels;
 use super::HostCtx;
 use crate::controller::{BannerAction, Cmd, Controller, HostInfo};
@@ -21,10 +20,11 @@ use crate::ui::metrics::{CONTROLS_RESERVE_W, FADE_W, UPDATE_DOT_INSET, UPDATE_DO
 
 pub(super) struct TitleBar {
     pub element: AnyElement,
-    pub chevron_overlay: Option<AnyElement>,
-    pub picker_overlay: Option<AnyElement>,
-    pub saved_overlay: Option<AnyElement>,
-    pub tab_menu_overlay: Option<AnyElement>,
+    pub app_overlay: Option<PopupSpec>,
+    pub chevron_overlay: Option<PopupSpec>,
+    pub picker_overlay: Option<PopupSpec>,
+    pub saved_overlay: Option<PopupSpec>,
+    pub tab_menu_overlay: Option<PopupSpec>,
 }
 
 pub(super) fn build(
@@ -36,9 +36,8 @@ pub(super) fn build(
 ) -> TitleBar {
     let controller = ctx.controller.clone();
     let info = ctx.info;
-    let viewport = ctx.viewport;
 
-    let menu_wrap = menu_trigger(&controller, info, ctx.palette.success);
+    let (menu_wrap, app_overlay) = menu_trigger(ctx);
 
     let (tab_overflow, chevron_overlay) = panels::tab_overflow(ctx);
     let (picker_wrap, picker_overlay) = panels::picker(ctx);
@@ -72,45 +71,15 @@ pub(super) fn build(
                 .child(window_controls(&controller)),
         );
 
-    let tab_menu_overlay = panels::tab_menu(ctx).map(|(at, panel, height)| {
-        overlay_layer(
-            "host-tab-menu",
-            at,
-            MENU_W_TAB_MENU,
-            height,
-            viewport,
-            enter_animation(ctx.cx),
-            panel,
-        )
-    });
+    let tab_menu_overlay = panels::tab_menu(ctx);
 
     TitleBar {
         element: title_bar.into_any_element(),
+        app_overlay,
         chevron_overlay,
         picker_overlay,
         saved_overlay,
         tab_menu_overlay,
-    }
-}
-
-fn overlay_action(
-    controller: &Entity<Controller>,
-    make: impl Fn() -> Cmd + 'static,
-) -> impl Fn(&mut Window, &mut App) + 'static {
-    let ctrl = controller.clone();
-    move |_w: &mut Window, cx: &mut App| {
-        ctrl.update(cx, |c, cx| {
-            c.dispatch(make(), cx);
-            c.dispatch(Cmd::SetOverlay(false), cx);
-        });
-    }
-}
-
-fn quit_action(controller: &Entity<Controller>) -> impl Fn(&mut Window, &mut App) + 'static {
-    let ctrl = controller.clone();
-    move |window: &mut Window, cx: &mut App| {
-        ctrl.update(cx, |c, cx| c.dispatch(Cmd::Shutdown, cx));
-        window.remove_window();
     }
 }
 
@@ -134,138 +103,200 @@ fn update_state(state: &UpdateState) -> (IconName, bool, bool) {
     }
 }
 
-fn app_menu(controller: &Entity<Controller>, info: &HostInfo) -> Menu {
-    let (update_icon, update_disabled, update_available) = update_state(&info.update);
-    let shortcuts_menu = Menu::new()
-        .item(
-            MenuItem::new("Next tab")
-                .keys(chord(&info.keybinds.next_tab))
-                .disabled(true),
-        )
-        .item(
-            MenuItem::new("Previous tab")
-                .keys(chord(&info.keybinds.prev_tab))
-                .disabled(true),
-        )
-        .item(
-            MenuItem::new("Go to tab")
-                .keys(chord_any_digit(&info.keybinds.select_tab))
-                .disabled(true),
-        )
-        .item(
-            MenuItem::new("Close tab")
-                .keys(chord(&info.keybinds.close_tab))
-                .disabled(true),
-        )
-        .separator()
-        .item(MenuItem::new("Pick a window").keys("tab").disabled(true))
-        .item(MenuItem::new("Close menu").keys("esc").disabled(true))
-        .separator()
-        .item(
-            MenuItem::new("Change keyboard shortcuts...")
-                .on_click(overlay_action(controller, || Cmd::OpenKeybinds)),
-        );
-    Menu::new()
-        .item(
-            MenuItem::new("Pick a window...")
-                .icon(IconName::Plus)
-                .keys("Tab")
-                .on_click(overlay_action(controller, || Cmd::BeginPick)),
-        )
-        .item(
-            MenuItem::new("Refresh window list")
-                .on_click(overlay_action(controller, || Cmd::Refresh)),
-        )
-        .separator()
-        .item(
-            MenuItem::check("Show window icons", info.icons_in_tabs)
-                .on_click(overlay_action(controller, || Cmd::ToggleIconsInTabs)),
-        )
-        .item(
-            MenuItem::check("Show count badge", info.show_tab_badge)
-                .on_click(overlay_action(controller, || Cmd::ToggleTabBadge)),
-        )
-        .item(
-            MenuItem::check("Show hover preview", info.hover_preview_enabled)
-                .on_click(overlay_action(controller, || Cmd::ToggleHoverPreview)),
-        )
-        .item(
-            MenuItem::check("Restore tabs on launch", info.restore_session)
-                .on_click(overlay_action(controller, || Cmd::ToggleRestoreSession)),
-        )
-        .item(
-            MenuItem::check("Hide tab bar", !info.show_tab_bar)
-                .on_click(overlay_action(controller, || Cmd::ToggleTabBar)),
-        )
-        .separator()
-        .item(MenuItem::submenu("Keyboard shortcuts", shortcuts_menu).icon(IconName::Keyboard))
-        .item(
-            MenuItem::new("Reload settings")
-                .icon(IconName::RefreshCw)
-                .on_click(overlay_action(controller, || Cmd::ReloadSettings)),
-        )
-        .separator()
-        .item(
-            MenuItem::new(info.update_label.clone())
-                .icon(update_icon)
-                .disabled(update_disabled)
-                .on_click(overlay_action(controller, move || {
-                    if update_available {
-                        Cmd::BannerAction(BannerAction::OpenReleasePage)
-                    } else {
-                        Cmd::CheckForUpdates { force: true }
-                    }
-                })),
-        )
-        .item(
-            MenuItem::check("Beta update channel", info.beta_channel)
-                .on_click(overlay_action(controller, || Cmd::ToggleUpdateChannel)),
-        )
-        .separator()
-        .item(
-            MenuItem::new("Open GitHub repository")
-                .icon(IconName::ExternalLink)
-                .on_click(overlay_action(controller, || Cmd::OpenRepository)),
-        )
-        .item(
-            MenuItem::new("Open Slate folder")
-                .icon(IconName::FolderOpen)
-                .on_click(overlay_action(controller, || Cmd::OpenSlateFolder)),
-        )
-        .item(
-            MenuItem::new("Copy diagnostics")
-                .icon(IconName::Copy)
-                .on_click(overlay_action(controller, || Cmd::CopyDiagnostics)),
-        )
-        .item(MenuItem::new(info.version_label.clone()).disabled(true))
-        .separator()
-        .item(MenuItem::new("Quit Slate").on_click(quit_action(controller)))
+pub(super) struct AppRow {
+    label: String,
+    icon: Option<IconName>,
+    checked: Option<bool>,
+    pub cmd: Option<Cmd>,
 }
 
-fn menu_trigger(
-    controller: &Entity<Controller>,
+fn action(label: impl Into<String>, icon: Option<IconName>, cmd: Cmd) -> AppRow {
+    AppRow {
+        label: label.into(),
+        icon,
+        checked: None,
+        cmd: Some(cmd),
+    }
+}
+fn check(label: &str, checked: bool, cmd: Cmd) -> AppRow {
+    AppRow {
+        label: label.into(),
+        icon: None,
+        checked: Some(checked),
+        cmd: Some(cmd),
+    }
+}
+fn note(label: impl Into<String>) -> AppRow {
+    AppRow {
+        label: label.into(),
+        icon: None,
+        checked: None,
+        cmd: None,
+    }
+}
+
+pub(super) fn app_rows(info: &HostInfo) -> Vec<AppRow> {
+    let (update_icon, update_disabled, update_available) = update_state(&info.update);
+    let mut update = action(
+        info.update_label.to_string(),
+        Some(update_icon),
+        if update_available {
+            Cmd::BannerAction(BannerAction::OpenReleasePage)
+        } else {
+            Cmd::CheckForUpdates { force: true }
+        },
+    );
+    if update_disabled {
+        update.cmd = None;
+    }
+    vec![
+        action("Pick a window...", Some(IconName::Plus), Cmd::BeginPick),
+        action(
+            "Refresh window list",
+            Some(IconName::RefreshCw),
+            Cmd::Refresh,
+        ),
+        check(
+            "Show window icons",
+            info.icons_in_tabs,
+            Cmd::ToggleIconsInTabs,
+        ),
+        check("Show count badge", info.show_tab_badge, Cmd::ToggleTabBadge),
+        check(
+            "Show hover preview",
+            info.hover_preview_enabled,
+            Cmd::ToggleHoverPreview,
+        ),
+        check(
+            "Restore tabs on launch",
+            info.restore_session,
+            Cmd::ToggleRestoreSession,
+        ),
+        check("Hide tab bar", !info.show_tab_bar, Cmd::ToggleTabBar),
+        note(format!("Next tab: {}", chord(&info.keybinds.next_tab))),
+        note(format!("Previous tab: {}", chord(&info.keybinds.prev_tab))),
+        note(format!(
+            "Go to tab: {}",
+            chord_any_digit(&info.keybinds.select_tab)
+        )),
+        note(format!("Close tab: {}", chord(&info.keybinds.close_tab))),
+        note("Pick a window: tab · Close menu: esc"),
+        action(
+            "Change keyboard shortcuts...",
+            Some(IconName::Keyboard),
+            Cmd::OpenKeybinds,
+        ),
+        action(
+            "Reload settings",
+            Some(IconName::RefreshCw),
+            Cmd::ReloadSettings,
+        ),
+        update,
+        check(
+            "Beta update channel",
+            info.beta_channel,
+            Cmd::ToggleUpdateChannel,
+        ),
+        action(
+            "Open GitHub repository",
+            Some(IconName::ExternalLink),
+            Cmd::OpenRepository,
+        ),
+        action(
+            "Open Slate folder",
+            Some(IconName::FolderOpen),
+            Cmd::OpenSlateFolder,
+        ),
+        action(
+            "Copy diagnostics",
+            Some(IconName::Copy),
+            Cmd::CopyDiagnostics,
+        ),
+        note(info.version_label.to_string()),
+        action("Quit Slate", None, Cmd::Shutdown),
+    ]
+}
+
+pub(super) fn run_app_action(controller: &Entity<Controller>, cmd: Cmd, cx: &mut App) {
+    let quit = matches!(cmd, Cmd::Shutdown);
+    controller.update(cx, |c, cx| {
+        c.dispatch(Cmd::SetOverlay(false), cx);
+        c.dispatch(cmd, cx);
+    });
+    if quit {
+        cx.quit();
+    }
+}
+
+pub(super) fn app_panel(
     info: &HostInfo,
-    success: gpui::Hsla,
-) -> impl IntoElement {
+    controller: &Entity<Controller>,
+    selected: Option<usize>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let colors = &theme.colors;
+    menu_panel(MENU_W, cx).children(app_rows(info).into_iter().enumerate().map(|(index, row)| {
+        let enabled = row.cmd.is_some();
+        let icon = row
+            .icon
+            .or_else(|| row.checked.filter(|v| *v).map(|_| IconName::Check));
+        let ctrl = controller.clone();
+        div()
+            .id(("app-menu-row", index))
+            .role(Role::MenuItem)
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .py_1()
+            .rounded(theme.radius(Radius::Sm))
+            .text_size(theme.text_size(TextSize::Sm))
+            .text_color(if enabled { colors.fg } else { colors.fg_subtle })
+            .child(div().w(px(16.0)).h(px(16.0)).when_some(icon, |el, icon| {
+                el.child(Icon::new(icon).size(IconSize::Sm))
+            }))
+            .child(row.label)
+            .when(enabled, |el| {
+                el.cursor_pointer().hover(|style| style.bg(colors.hover))
+            })
+            .when(selected == Some(index), |el| el.bg(colors.hover))
+            .when_some(row.cmd, |el, cmd| {
+                el.on_click(move |_, _, cx| run_app_action(&ctrl, cmd.clone(), cx))
+            })
+    }))
+}
+
+fn menu_trigger(ctx: &mut HostCtx) -> (AnyElement, Option<PopupSpec>) {
+    let info = ctx.info;
+    let controller = ctx.controller.clone();
+    let success = ctx.palette.success;
     let (_, _, update_available) = update_state(&info.update);
-    let menu = OverflowMenu::new("host-menu", app_menu(controller, info))
-        .icon(if info.overlay {
+    let anchor = ctx
+        .window
+        .use_keyed_state("host-app-menu-anchor", ctx.cx, |_, _| Bounds::default());
+    let ctrl = controller.clone();
+    let button = IconButton::new(
+        "host-menu",
+        if info.overlay {
             IconName::X
         } else {
             IconName::Menu
-        })
-        .tooltip("Slate menu");
-    let ctrl = controller.clone();
-    div()
+        },
+    )
+    .tooltip("Slate menu")
+    .on_click(move |_, _, cx| {
+        ctrl.update(cx, |c, cx| c.dispatch(Cmd::ToggleOverlay, cx));
+    });
+    let trigger = div()
         .id("menu-overlay-wrap")
         .relative()
         .flex_none()
         .occlude()
-        .on_click(move |_ev, _w, cx| {
-            cx.stop_propagation();
-            ctrl.update(cx, |c, cx| c.dispatch(Cmd::ToggleOverlay, cx));
-        })
-        .child(menu)
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(button)
+        .child(anchor_probe(anchor.clone()))
         .when(update_available, |wrap| {
             wrap.child(
                 div()
@@ -276,7 +307,16 @@ fn menu_trigger(
                     .rounded_full()
                     .bg(success),
             )
-        })
+        });
+    let spec = info.overlay.then(|| {
+        PopupSpec::menu(
+            PopupKind::App,
+            anchor.read(ctx.cx).bottom_left(),
+            MENU_W,
+            menu_height(app_rows(info).len()),
+        )
+    });
+    (trigger.into_any_element(), spec)
 }
 
 fn theme_button(controller: &Entity<Controller>, info: &HostInfo) -> impl IntoElement {
@@ -437,7 +477,7 @@ fn tab_strip(
 mod tests {
     use super::{chord, chord_any_digit, inset_from, update_state};
     use crate::core::update::UpdateState;
-    use ely_gpui_component::primitives::IconName;
+    use ely_gpui_component::primitives::{Icon, IconName};
 
     #[test]
     fn chords_lose_their_plus_signs() {

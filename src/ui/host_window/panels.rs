@@ -4,12 +4,12 @@ use ely_gpui_component::theme::{ActiveTheme, ControlSize, IconSize, Radius, Text
 use ely_gpui_component::typography::{Ellipsis, Kbd};
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Point,
-    Rems, Role, Styled, Window,
+    div, px, AnyElement, App, Bounds, Div, ElementId, Entity, FontWeight, Hsla, MouseButton, Rems,
+    Role, Styled, Window,
 };
 
 use super::overlays::{
-    anchor_probe, enter_animation, menu_height, menu_panel, overlay_layer, MENU_W, MENU_W_SAVED,
+    anchor_probe, menu_height, menu_panel, PopupKind, PopupSpec, MENU_W, MENU_W_SAVED,
     MENU_W_TAB_MENU,
 };
 use super::HostCtx;
@@ -20,9 +20,7 @@ use crate::ui::metrics::{
     BADGE_FONT, BADGE_OFFSET, BADGE_PAD_X, BADGE_SIZE, DIVIDER_H, SWATCH_H, SWATCH_H_ACTIVE,
 };
 
-pub(super) fn tab_overflow(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>) {
-    let group = ctx.group;
-    let viewport = ctx.viewport;
+pub(super) fn tab_overflow(ctx: &mut HostCtx) -> (AnyElement, Option<PopupSpec>) {
     let anchor =
         ctx.window
             .use_keyed_state(("host-tab-overflow-anchor", 0usize), ctx.cx, |_, _| {
@@ -32,11 +30,6 @@ pub(super) fn tab_overflow(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>
     let controller = ctx.controller.clone();
     let open = info.tab_menu_open;
     let show_badge = info.show_tab_badge;
-    let icons_in_tabs = info.icons_in_tabs;
-
-    let theme = ctx.cx.theme();
-    let colors = &theme.colors;
-    let text_sm = theme.text_size(TextSize::Sm);
 
     let chevron = IconButton::new(
         "host-tab-overflow",
@@ -53,27 +46,6 @@ pub(super) fn tab_overflow(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>
             ctrl.update(cx, |c, cx| c.dispatch(Cmd::ToggleTabMenu, cx));
         }
     });
-
-    let rows = info.tabs.iter().enumerate().map(|(ix, tab)| {
-        let marks = RowMarks {
-            active: info.active.as_ref() == Some(&tab.id),
-            highlighted: info.tab_menu_cursor == Some(ix),
-        };
-        overflow_row(ix, tab, marks, icons_in_tabs, group, &controller, ctx.cx)
-    });
-
-    let empty_row = info.tabs.is_empty().then(|| {
-        div()
-            .px_2()
-            .py_1()
-            .text_size(text_sm)
-            .text_color(colors.fg_subtle)
-            .child("No windows yet")
-    });
-
-    let panel = menu_panel(MENU_W, ctx.cx)
-        .children(rows)
-        .children(empty_row);
 
     let trigger = if show_badge && !info.tabs.is_empty() {
         div()
@@ -103,22 +75,17 @@ pub(super) fn tab_overflow(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>
         .into_any_element();
 
     let overlay = open.then(|| {
-        let at = anchor.read(ctx.cx).bottom_left();
-        overlay_layer(
-            "host-tab-overflow",
-            at,
+        PopupSpec::menu(
+            PopupKind::Tabs,
+            anchor.read(ctx.cx).bottom_left(),
             MENU_W,
             menu_height(info.tabs.len().max(1)),
-            viewport,
-            enter_animation(ctx.cx),
-            panel,
         )
     });
     (wrap, overlay)
 }
 
-pub(super) fn picker(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>) {
-    let viewport = ctx.viewport;
+pub(super) fn picker(ctx: &mut HostCtx) -> (AnyElement, Option<PopupSpec>) {
     let anchor = ctx
         .window
         .use_keyed_state(("host-picker-anchor", 0usize), ctx.cx, |_, _| {
@@ -146,43 +113,17 @@ pub(super) fn picker(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>) {
         .child(anchor_probe(anchor.clone()));
 
     let overlay = info.picker_open.then(|| {
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(info.picker_rows.len() + 1);
-        rows.push(picker_action_row(
-            info.picker_picks.len(),
-            &controller,
-            ctx.cx,
-        ));
-        for (ix, row) in info.picker_rows.iter().enumerate() {
-            let picked = info.picker_picks.contains(&row.hwnd);
-            let highlighted = info.picker_cursor == Some(ix);
-            rows.push(picker_row(
-                ix,
-                row,
-                picked,
-                highlighted,
-                &controller,
-                ctx.cx,
-            ));
-        }
-
-        let panel = menu_panel(MENU_W, ctx.cx).children(rows);
-
-        let at = anchor.read(ctx.cx).bottom_left();
-        overlay_layer(
-            "host-picker",
-            at,
+        PopupSpec::menu(
+            PopupKind::Picker,
+            anchor.read(ctx.cx).bottom_left(),
             MENU_W,
             menu_height(info.picker_rows.len() + 1),
-            viewport,
-            enter_animation(ctx.cx),
-            panel,
         )
     });
     (wrap.into_any_element(), overlay)
 }
 
-pub(super) fn saved(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>) {
-    let viewport = ctx.viewport;
+pub(super) fn saved(ctx: &mut HostCtx) -> (AnyElement, Option<PopupSpec>) {
     let anchor = ctx
         .window
         .use_keyed_state(("host-saved-anchor", 0usize), ctx.cx, |_, _| {
@@ -210,63 +151,119 @@ pub(super) fn saved(ctx: &mut HostCtx) -> (AnyElement, Option<AnyElement>) {
         .child(anchor_probe(anchor.clone()));
 
     let overlay = info.saved_menu_open.then(|| {
-        let save_enabled = !info.tabs.is_empty();
-        let mut rows: Vec<AnyElement> = Vec::with_capacity(info.saved_sets.len() + 1);
-
-        rows.push(saved_save_row(
-            save_enabled,
-            info.saved_menu_cursor == Some(0),
-            &controller,
-            ctx.cx,
-        ));
-        for (ix, set) in info.saved_sets.iter().enumerate() {
-            rows.push(saved_set_row(
-                set,
-                info.saved_menu_cursor == Some(ix + 1),
-                &controller,
-                ctx.cx,
-            ));
-        }
-
-        if info.saved_sets.is_empty() {
-            let theme = ctx.cx.theme();
-            rows.push(
-                div()
-                    .px_2()
-                    .py_1()
-                    .text_size(theme.text_size(TextSize::Xs))
-                    .text_color(theme.colors.fg_subtle)
-                    .child("No saved sets yet")
-                    .into_any_element(),
-            );
-        }
-
-        let height = menu_height(rows.len());
-        let panel = menu_panel(MENU_W_SAVED, ctx.cx).children(rows);
-
-        let at = anchor.read(ctx.cx).bottom_left();
-        overlay_layer(
-            "host-saved",
-            at,
+        PopupSpec::menu(
+            PopupKind::Saved,
+            anchor.read(ctx.cx).bottom_left(),
             MENU_W_SAVED,
-            height,
-            viewport,
-            enter_animation(ctx.cx),
-            panel,
+            menu_height(info.saved_sets.len() + 2),
         )
     });
     (wrap.into_any_element(), overlay)
 }
 
-pub(super) fn tab_menu(ctx: &mut HostCtx) -> Option<(Point<gpui::Pixels>, gpui::Div, f32)> {
-    let info = ctx.info;
-    let controller = ctx.controller.clone();
-    let (group, tab, at) = {
-        let menu = info.tab_menu.as_ref()?;
-        let group = ctx.group?;
-        (group, menu.tab, menu.at)
-    };
+pub(super) fn tab_menu(ctx: &HostCtx) -> Option<PopupSpec> {
+    let at = ctx.info.tab_menu.as_ref()?.at;
+    let rows = ctx.info.ctx_menu_items.len() + 2;
+    Some(PopupSpec::menu(
+        PopupKind::Context,
+        gpui::point(px(at.0), px(at.1)),
+        MENU_W_TAB_MENU,
+        menu_height(rows),
+    ))
+}
 
+pub(super) fn tabs_panel(
+    info: &crate::controller::HostInfo,
+    controller: &Entity<Controller>,
+    cx: &App,
+) -> Div {
+    let group = info.group;
+    let icons_in_tabs = info.icons_in_tabs;
+    let colors = &cx.theme().colors;
+    let text_sm = cx.theme().text_size(TextSize::Sm);
+    let rows = info.tabs.iter().enumerate().map(|(ix, tab)| {
+        let marks = RowMarks {
+            active: info.active.as_ref() == Some(&tab.id),
+            highlighted: info.tab_menu_cursor == Some(ix),
+        };
+        overflow_row(ix, tab, marks, icons_in_tabs, group, controller, cx)
+    });
+
+    let empty_row = info.tabs.is_empty().then(|| {
+        div()
+            .px_2()
+            .py_1()
+            .text_size(text_sm)
+            .text_color(colors.fg_subtle)
+            .child("No windows yet")
+    });
+
+    menu_panel(MENU_W, cx).children(rows).children(empty_row)
+}
+
+pub(super) fn picker_panel(
+    info: &crate::controller::HostInfo,
+    controller: &Entity<Controller>,
+    cx: &App,
+) -> Div {
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(info.picker_rows.len() + 1);
+    rows.push(picker_action_row(info.picker_picks.len(), controller, cx));
+    for (ix, row) in info.picker_rows.iter().enumerate() {
+        let picked = info.picker_picks.contains(&row.hwnd);
+        let highlighted = info.picker_cursor == Some(ix);
+        rows.push(picker_row(ix, row, picked, highlighted, controller, cx));
+    }
+
+    menu_panel(MENU_W, cx).children(rows)
+}
+
+pub(super) fn saved_panel(
+    info: &crate::controller::HostInfo,
+    controller: &Entity<Controller>,
+    cx: &App,
+) -> Div {
+    let save_enabled = !info.tabs.is_empty();
+    let mut rows: Vec<AnyElement> = Vec::with_capacity(info.saved_sets.len() + 1);
+
+    rows.push(saved_save_row(
+        save_enabled,
+        info.saved_menu_cursor == Some(0),
+        controller,
+        cx,
+    ));
+    for (ix, set) in info.saved_sets.iter().enumerate() {
+        rows.push(saved_set_row(
+            set,
+            info.saved_menu_cursor == Some(ix + 1),
+            controller,
+            cx,
+        ));
+    }
+
+    if info.saved_sets.is_empty() {
+        let theme = cx.theme();
+        rows.push(
+            div()
+                .px_2()
+                .py_1()
+                .text_size(theme.text_size(TextSize::Xs))
+                .text_color(theme.colors.fg_subtle)
+                .child("No saved sets yet")
+                .into_any_element(),
+        );
+    }
+
+    menu_panel(MENU_W_SAVED, cx).children(rows)
+}
+
+pub(super) fn context_panel(
+    info: &crate::controller::HostInfo,
+    controller: &Entity<Controller>,
+    cx: &App,
+) -> Option<Div> {
+    let menu = info.tab_menu.as_ref()?;
+    let group = info.group?;
+    let tab = menu.tab;
     let accent_now = info
         .tabs
         .iter()
@@ -278,26 +275,25 @@ pub(super) fn tab_menu(ctx: &mut HostCtx) -> Option<(Point<gpui::Pixels>, gpui::
         accent_now,
         group,
         tab,
-        &controller,
-        &ctx.palette,
-        ctx.cx,
+        controller,
+        &cx.theme().palette(),
+        cx,
     ));
     for (ix, item) in info.ctx_menu_items.iter().enumerate() {
         if item.starts_group {
-            rows.push(menu_divider(ix, ctx.cx));
+            rows.push(menu_divider(ix, cx));
         }
         rows.push(ctx_menu_row(
             item,
             info.ctx_menu_cursor == Some(ix),
-            &controller,
-            ctx.cx,
+            controller,
+            cx,
         ));
     }
 
-    let height = menu_height(rows.len());
-    let panel = menu_panel(MENU_W_TAB_MENU, ctx.cx).children(rows);
+    let panel = menu_panel(MENU_W_TAB_MENU, cx).children(rows);
 
-    Some((gpui::point(px(at.0), px(at.1)), panel, height))
+    Some(panel)
 }
 
 fn tab_badge(count: usize, cx: &App) -> Div {

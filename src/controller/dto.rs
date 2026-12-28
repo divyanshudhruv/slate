@@ -231,17 +231,13 @@ pub struct HostInfo {
 }
 
 impl HostInfo {
-    /// True when anything above the tab strip is showing, so the empty state must not draw.
+    /// Only surfaces still drawn in the host require the empty state.
     pub fn overlaying(&self) -> bool {
-        self.overlay
-            || self.dialog.is_some()
-            || self.tab_menu_open
-            || self.picker_open
-            || self.saved_menu_open
-            || self.tab_menu.is_some()
-            || self.renaming.is_some()
-            || self.saved_prompt.is_some()
-            || self.hover_preview.is_some()
+        crate::core::overlay::blocks_member(
+            self.dialog.is_some(),
+            self.renaming.is_some(),
+            self.saved_prompt.is_some(),
+        )
     }
 }
 

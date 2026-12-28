@@ -41,8 +41,19 @@ impl Controller {
             Cmd::ReorderTab { group, from, to } => self.reorder(group, from, to),
             Cmd::BeginPick => self.begin_pick(cx),
             Cmd::ToggleIconsInTabs => self.toggle_icons_in_tabs(),
-            Cmd::SetOverlay(open) => self.menus.overlay = open,
-            Cmd::ToggleOverlay => self.menus.overlay = !self.menus.overlay,
+            Cmd::SetOverlay(open) => {
+                if open {
+                    self.close_other_dropdowns();
+                }
+                self.menus.overlay = open;
+            }
+            Cmd::ToggleOverlay => {
+                let open = !self.menus.overlay;
+                if open {
+                    self.close_other_dropdowns();
+                }
+                self.menus.overlay = open;
+            }
             Cmd::SetTabMenu(open) => {
                 if open {
                     self.close_other_dropdowns();
@@ -64,11 +75,8 @@ impl Controller {
             Cmd::CloseTabsToRight { group, tab } => self.close_tabs_to_right(group, tab),
             Cmd::CloseTabsToLeft { group, tab } => self.close_tabs_to_left(group, tab),
             Cmd::OpenTabMenu { tab, at } => {
+                self.close_other_dropdowns();
                 self.menus.tab_menu = Some(TabMenu { tab, at });
-                self.menus.ctx_menu_cursor = None;
-                self.menus.tab_menu_open = false;
-                self.menus.picker_open = false;
-                self.menus.saved_menu_open = false;
             }
             Cmd::CloseTabMenu => {
                 self.menus.tab_menu = None;
@@ -169,6 +177,7 @@ impl Controller {
     }
 
     pub(super) fn close_other_dropdowns(&mut self) {
+        self.menus.overlay = false;
         self.menus.picker_open = false;
         self.menus.saved_menu_open = false;
         self.menus.saved_menu_cursor = None;

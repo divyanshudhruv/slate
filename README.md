@@ -217,7 +217,7 @@ Coming from the old `%USERPROFILE%\.burntfern\` layout? It is migrated automatic
 
 **`1. Windows only`** - Slate relies on Win32 window ownership, DWM frame control, and GDI icon extraction.
 
-**`2. Owned windows draw above the host`** - While a Slate menu or dialog is open, it covers the active member. Tooltips and other overlays that reach outside the title bar have the same problem.
+**`2. Modal dialogs`** - Modal dialogs drawn in the host (for example, renaming tabs and editing shortcuts) temporarily cover the active member. Menus and thumbnail previews use a separate, host-owned popup.
 
 **`3. Accent is config-file only`** - the accent hue lives in `settings.json`.
 Change it there, then pick **Reload settings** in the Slate menu; there is no accent picker in the UI.

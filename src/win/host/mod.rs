@@ -1,5 +1,6 @@
 mod geometry;
 mod lifecycle;
+pub(crate) mod overlay;
 mod worker;
 
 pub use geometry::content_rect_screen;

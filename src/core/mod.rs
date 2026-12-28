@@ -3,6 +3,8 @@ pub mod identity;
 pub mod install;
 pub mod keys;
 pub mod matching;
+#[cfg(any(windows, test))]
+pub mod overlay;
 pub mod update;
 
 pub use group::{Effect, GroupSet};

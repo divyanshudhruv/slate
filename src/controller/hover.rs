@@ -8,9 +8,13 @@ use crate::timings::{MAX_PREVIEW_DELAY_MS, PREVIEW_LINGER_MS};
 use crate::win::capture_window;
 
 impl Controller {
-    /// True while anything is drawn over the member area, so members stay hidden.
+    /// Only in-host modal surfaces need the old member-hiding fallback.
     pub(super) fn overlaying(&self) -> bool {
-        self.menus.escapable()
+        crate::core::overlay::blocks_member(
+            self.menus.dialog.is_some(),
+            self.menus.renaming.is_some(),
+            self.menus.saved_prompt.is_some(),
+        )
     }
 
     pub(super) fn menu_overlay(&self) -> bool {

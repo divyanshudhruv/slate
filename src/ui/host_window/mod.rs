@@ -8,7 +8,7 @@ use ely_gpui_component::typography::{Caption, Kbd};
 use gpui::prelude::*;
 use gpui::{
     div, App, Context, ElementId, Entity, FocusHandle, IntoElement, MouseButton, ParentElement,
-    Render, RenderImage, ScrollHandle, Size, Styled, Subscription, Window,
+    Render, RenderImage, ScrollHandle, Styled, Subscription, Window,
 };
 
 use crate::controller::{
@@ -23,6 +23,7 @@ mod dialogs;
 pub(crate) mod hover_card;
 mod overlays;
 mod panels;
+mod popup;
 mod title_bar;
 
 use art::{empty_state, grayscale_mark, key_cap};
@@ -81,6 +82,7 @@ pub struct HostWindow {
     controller: Entity<Controller>,
     ready: bool,
     close_routed: bool,
+    popup: popup::OpenPopup,
     empty_icon: Option<Arc<RenderImage>>,
     rename_field: Option<Entity<TextInput>>,
     rename_primed: Option<TabId>,
@@ -97,8 +99,6 @@ pub(super) struct HostCtx<'a> {
     pub(super) cx: &'a mut App,
     pub(super) controller: Entity<Controller>,
     pub(super) info: &'a crate::controller::HostInfo,
-    pub(super) group: Option<GroupId>,
-    pub(super) viewport: Size<gpui::Pixels>,
     pub(super) palette: ely_gpui_component::theme::Palette,
 }
 
@@ -109,6 +109,7 @@ impl HostWindow {
             controller,
             ready: false,
             close_routed: false,
+            popup: popup::state(),
             empty_icon: grayscale_mark(),
             rename_field: None,
             rename_primed: None,
@@ -379,12 +380,8 @@ impl Render for HostWindow {
         };
 
         let info = self.controller.read_with(cx, |c, _| c.host_info());
-        let group = info.group;
-
         let palette = cx.theme().palette();
         let tab_bar = build_tab_bar(&controller, &info, &self.focus, cx);
-
-        let viewport = window.viewport_size();
 
         let title = {
             let mut ctx = HostCtx {
@@ -392,8 +389,6 @@ impl Render for HostWindow {
                 cx: &mut *cx,
                 controller: controller.clone(),
                 info: info.as_ref(),
-                group,
-                viewport,
                 palette,
             };
             title_bar::build(&mut ctx, tab_bar, titlebar_h, bg, &self.tab_scroll)
@@ -571,28 +566,21 @@ impl Render for HostWindow {
         };
 
         let mut content = content.child(body);
-        if let Some(preview) = info.hover_preview.as_ref() {
-            let tab = info.tabs.iter().find(|t| t.id == preview.tab);
-            let on_hover = {
-                let ctrl = controller.clone();
-                move |hovered: &bool, _w: &mut Window, cx: &mut App| {
-                    let hovered = *hovered;
-                    ctrl.update(cx, |c, cx| c.dispatch(Cmd::PreviewCardHover(hovered), cx));
-                }
-            };
-            content = content.child(hover_card::hover_card(cx, preview, tab, viewport, on_hover));
-        }
-        if let Some(overlay) = title.picker_overlay {
-            content = content.child(overlay);
-        }
-        if let Some(overlay) = title.chevron_overlay {
-            content = content.child(overlay);
-        }
-        if let Some(overlay) = title.tab_menu_overlay {
-            content = content.child(overlay);
-        }
-        if let Some(overlay) = title.saved_overlay {
-            content = content.child(overlay);
+        let spec = title
+            .app_overlay
+            .or(title.picker_overlay)
+            .or(title.chevron_overlay)
+            .or(title.tab_menu_overlay)
+            .or(title.saved_overlay)
+            .or_else(|| {
+                info.hover_preview
+                    .as_ref()
+                    .map(|p| overlays::PopupSpec::preview(p.anchor))
+            });
+        if let Some(host) = hwnd_of(window) {
+            let state = self.popup.clone();
+            let ctrl = controller.clone();
+            window.defer(cx, move |_, cx| popup::sync(state, host, ctrl, spec, cx));
         }
         if let Some(dialog) = super::dialog_window::in_host_dialog(&controller, cx) {
             content = content.child(dialog);
